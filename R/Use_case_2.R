@@ -1,11 +1,12 @@
-# Shiny app for Use Case 2: Routine implementation
-# Additive scoring: each parameter scored 1-3, sum determines tier (T1=3-4, T2=5-7, T3=8-9)
-# High ITN and high PfPR = Score 1 (opposite to UC1a)
+# Shiny app for Use case 2: Elimination support
+# PfPR < 5% is a hard filter (not scored)
+# ITN use and abundance each scored 1-3; sum 2-3=Tier1, 4-5=Tier2, 6=Tier3
+# High ITN use = Score 1
 
 library(shiny)
+library(ggplot2)
 library(terra)
 library(sf)
-library(plotly)
 
 # Data folder must be in the same directory as this script
 data_dir <- "data"
@@ -35,10 +36,8 @@ afro_sf         <- bounds$afro_sf
 
 PFPR_ALIGNED  <- rast(file.path(data_dir, "pfpr_aligned.tif"))
 ITN_ALIGNED   <- rast(file.path(data_dir, "itn_aligned.tif"))
-INC_ALIGNED   <- rast(file.path(data_dir, "inc_aligned.tif"))
 BURDEN_GLOBAL <- rast(file.path(data_dir, "burden_aligned.tif"))
 CELL_AREA_KM2 <- rast(file.path(data_dir, "cell_area_km2.tif"))
-POP_ALIGNED   <- rast(file.path(data_dir, "pop_aligned.tif"))
 TEMPLATE      <- PFPR_ALIGNED
 
 # Ensure all boundary vectors share the raster CRS
@@ -47,9 +46,10 @@ if (!same.crs(ADMIN1_A,  TEMPLATE)) ADMIN1_A  <- project(ADMIN1_A,  crs(TEMPLATE
 if (!same.crs(AFRICA0_A, TEMPLATE)) AFRICA0_A <- project(AFRICA0_A, crs(TEMPLATE))
 if (!same.crs(AFRICA1_A, TEMPLATE)) AFRICA1_A <- project(AFRICA1_A, crs(TEMPLATE))
 
-AFRO_BUR <- readRDS(file.path(data_dir, "afro_burden.rds"))
+ELIM_AREA <- readRDS(file.path(data_dir, "elim_area.rds"))
+pfpr_cap  <- 0.05
 
-sp_names <- c("arabiensis","coluzzii","moucheti","gambiae")
+sp_names   <- c("arabiensis","coluzzii","gambiae")
 
 DEFAULT_TIERS <- lapply(setNames(sp_names, sp_names), function(sp) {
   rast(file.path(data_dir, paste0("tier_uc2_", sp, ".tif")))
@@ -58,9 +58,7 @@ DEFAULT_TIERS <- lapply(setNames(sp_names, sp_names), function(sp) {
 sp_path <- list(
   arabiensis = file.path(data_dir, "arabiensis_aligned.tif"),
   coluzzii   = file.path(data_dir, "coluzzii_aligned.tif"),
-  moucheti   = file.path(data_dir, "moucheti_aligned.tif"),
-  gambiae    = file.path(data_dir, "gambiae_aligned.tif"),
-  stephensi  = file.path(data_dir, "stephensi_aligned.tif")
+  gambiae    = file.path(data_dir, "gambiae_aligned.tif")
 )
 species_rasters <- sp_path
 
@@ -84,10 +82,10 @@ ui <- fluidPage(
   
   titlePanel(
     div(
-      h3("Use case 2 — Routine implementation"),
+      h3("Use case 2 — Elimination support"),
       p(style = "color:#666; font-size:0.9em; margin-top:-8px;",
-        "Spatial eligibility for Wolbachia routine implementation | ",
-        em("An. arabiensis, An. coluzzii, An. moucheti, An. gambiae s.s."))
+        "Spatial eligibility for Wolbachia elimination support | ",
+        em("An. arabiensis, An. coluzzii, An. gambiae s.s."))
     )
   ),
   
@@ -98,62 +96,54 @@ ui <- fluidPage(
                      strong("How this works:"), br(),
                      "Each parameter is scored 1 (optimal) to 3 (suboptimal). ",
                      "Scores are summed to assign each pixel a tier: ",
-                     "Tier 1 (score 3–4) = highest priority, Tier 2 (score 5–7), Tier 3 (score 8–9)."
+                     "Two parameters scored (abundance, ITN use), each 1–3. Sum 2–3 = Tier 1, 4–5 = Tier 2, 6 = Tier 3. PfPR < 5% is a hard eligibility filter, not scored."
                  ),
                  
                  h4("Species"),
                  selectInput("species", NULL,
                              choices  = c("An. arabiensis" = "arabiensis",
                                           "An. coluzzii"   = "coluzzii",
-                                          "An. moucheti"   = "moucheti",
                                           "An. gambiae s.s." = "gambiae"),
                              selected = "arabiensis"),
                  
                  hr(),
                  
-                 # Dominance
-                 h4("Vector dominance"),
-                 helpText("Higher dominance = better for implementation. Tier 1 requires the highest dominance."),
-                 selectInput("dom_preset", "Threshold preset:",
-                             choices  = c("Strict"              = "strict",
-                                          "Moderate (default)" = "moderate",
-                                          "Relaxed"            = "relaxed",
-                                          "Custom"             = "custom"),
-                             selected = "moderate"),
-                 sliderInput("dom_t1", "Tier 1 minimum dominance (%)",
-                             min = 10, max = 95, value = 50, step = 5),
-                 sliderInput("dom_t2", "Tier 2 minimum dominance (%)",
-                             min = 5,  max = 90, value = 25, step = 5),
+                 h4("Vector dominance ratio"),
+                 helpText("Higher dominance = better for elimination. Tier 1 requires the most dominant species."),
+                 sliderInput("abun_t1", "Score 1/2 boundary (%)",
+                             min = 10, max = 90, value = 50, step = 5),
+                 sliderInput("abun_t2", "Score 2/3 boundary (%)",
+                             min = 5,  max = 70, value = 25, step = 5),
                  div(class = "tier-summary",
-                     tags$span(style="color:#1a9641; font-weight:bold;", "Tier 1: "),
-                     textOutput("dom_tier1_label", inline = TRUE), " | ",
-                     tags$span(style="color:#b8860b; font-weight:bold;", "Tier 2: "),
-                     textOutput("dom_tier2_label", inline = TRUE), " | ",
-                     tags$span(style="color:#d7191c; font-weight:bold;", "Tier 3: "),
-                     textOutput("dom_tier3_label", inline = TRUE)
+                     tags$span(style="font-weight:bold;", "Score 1: "),
+                     textOutput("abun_tier1_label", inline = TRUE), " | ",
+                     tags$span(style="font-weight:bold;", "Score 2: "),
+                     textOutput("abun_tier2_label", inline = TRUE), " | ",
+                     tags$span(style="font-weight:bold;", "Score 3: "),
+                     textOutput("abun_tier3_label", inline = TRUE)
                  ),
                  
                  hr(),
                  
-                 # ITN
-                 h4("ITN use rate"),
-                 helpText("Higher ITN = better for implementation. Tier 1 requires the highest ITN coverage."),
+                 # ITN use
+                 h4("ITN use"),
+                 helpText("Higher ITN use = better for elimination. Tier 1 requires the highest ITN use."),
                  selectInput("itn_preset", "Threshold preset:",
                              choices  = c("Strict (default)" = "strict",
                                           "Moderate"         = "moderate",
                                           "Relaxed"          = "relaxed",
                                           "Custom"           = "custom"),
                              selected = "strict"),
-                 sliderInput("itn_t1", "Tier 1 minimum ITN use rate (%)",
-                             min = 20, max = 90, value = 80, step = 5),
-                 sliderInput("itn_t2", "Tier 2 minimum ITN use rate (%)",
-                             min = 25, max = 95, value = 60, step = 5),
+                 sliderInput("itn_t1", "Tier 1 minimum ITN use (%)",
+                             min = 10, max = 60, value = 30, step = 1),
+                 sliderInput("itn_t2", "Tier 2 minimum ITN use (%)",
+                             min = 5, max = 50, value = 15, step = 1),
                  div(class = "tier-summary",
-                     tags$span(style="color:#1a9641; font-weight:bold;", "Tier 1: "),
+                     tags$span(style="font-weight:bold;", "Score 1: "),
                      textOutput("itn_tier1_label", inline = TRUE), " | ",
-                     tags$span(style="color:#b8860b; font-weight:bold;", "Tier 2: "),
+                     tags$span(style="font-weight:bold;", "Score 2: "),
                      textOutput("itn_tier2_label", inline = TRUE), " | ",
-                     tags$span(style="color:#d7191c; font-weight:bold;", "Tier 3: "),
+                     tags$span(style="font-weight:bold;", "Score 3: "),
                      textOutput("itn_tier3_label", inline = TRUE)
                  ),
                  
@@ -161,24 +151,8 @@ ui <- fluidPage(
                  
                  # PfPR
                  h4("Malaria transmission (PfPR)"),
-                 helpText("Higher PfPR = better for implementation. Tier 1 requires the highest transmission."),
-                 selectInput("pfpr_preset", "Threshold preset:",
-                             choices  = c("Strict (default)" = "strict",
-                                          "Moderate"         = "moderate",
-                                          "Relaxed"          = "relaxed",
-                                          "Custom"           = "custom"),
-                             selected = "strict"),
-                 sliderInput("pfpr_t1", "Tier 1 minimum PfPR (%)",
-                             min = 5, max = 60, value = 40, step = 1),
-                 sliderInput("pfpr_t2", "Tier 2 minimum PfPR (%)",
-                             min = 5, max = 40, value = 15, step = 1),
-                 div(class = "tier-summary",
-                     tags$span(style="color:#1a9641; font-weight:bold;", "Tier 1: "),
-                     textOutput("pfpr_tier1_label", inline = TRUE), " | ",
-                     tags$span(style="color:#b8860b; font-weight:bold;", "Tier 2: "),
-                     textOutput("pfpr_tier2_label", inline = TRUE), " | ",
-                     tags$span(style="color:#d7191c; font-weight:bold;", "Tier 3: "),
-                     textOutput("pfpr_tier3_label", inline = TRUE)
+                 div(style = "background:#e8f4e8; border-left:3px solid #1a9641; padding:8px 10px; border-radius:4px; font-size:0.9em;",
+                     HTML("<b>Hard eligibility filter: PfPR &lt; 5%</b><br>Only low-transmission areas qualify for elimination trials. This threshold is fixed and not adjustable — tiers reflect vector abundance and ITN use within this zone.")
                  ),
                  
                  hr(),
@@ -207,7 +181,7 @@ ui <- fluidPage(
                          h4("Coverage"),
                          tableOutput("cov_table"),
                          hr(),
-                         h4("Population at risk & burden"),
+                         h4("Elimination-eligible area"),
                          tableOutput("burden_table")
                 ),
                 tabPanel("Sensitivity",
@@ -215,16 +189,16 @@ ui <- fluidPage(
                          div(style = "max-width: 300px;",
                              selectInput("sens_param", "Vary which parameter?",
                                          choices = c(
-                                           "ITN use rate (Score 1 boundary)"    = "itn",
-                                           "Dominance (Score 1 boundary)"       = "dom",
-                                           "PfPR (Score 1 boundary)"            = "pfpr"
+                                           "ITN use (Score 1 boundary)"            = "itn",
+                                           "Vector dominance ratio (Score 1 boundary)"  = "abun",
+                                           "Dominance \u00d7 ITN use (bivariate)"       = "biv"
                                          ),
                                          selected = "itn"
                              )
                          ),
-                         helpText("Other parameters are fixed at their current values from the Map tab.
-                    The dashed line marks the current baseline."),
-                         plotly::plotlyOutput("sens_plot", height = 500)
+                         helpText("For single-parameter views, other parameters are fixed at their current values and the dashed line marks the baseline. In the bivariate view, both Score 1 thresholds vary together around the current values. PfPR < 5% hard filter always applied."),
+                         uiOutput("sens_plot_ui"),
+                         uiOutput("sens_note")
                 )
               )
     )
@@ -234,20 +208,8 @@ ui <- fluidPage(
 server <- function(input, output, session) {
   
   # Preset values for each parameter
-  dom_presets  <- list(strict=c(60,30), moderate=c(50,25), relaxed=c(35,15))
-  itn_presets  <- list(strict=c(80,60), moderate=c(70,50), relaxed=c(60,40))
-  pfpr_presets <- list(strict=c(40,15), moderate=c(30,10), relaxed=c(20,5))
-  
-  # Update dominance sliders when preset changes
-  observeEvent(input$dom_preset, {
-    if (input$dom_preset != "custom") {
-      vals <- dom_presets[[input$dom_preset]]
-      updateSliderInput(session, "dom_t1", value = vals[1])
-      updateSliderInput(session, "dom_t2", value = vals[2])
-    }
-  })
-  
-  # Update ITN sliders when preset changes
+  itn_presets  <- list(strict=c(30,15), moderate=c(25,12), relaxed=c(20,10))
+  # Update ITN use sliders when preset changes
   observeEvent(input$itn_preset, {
     if (input$itn_preset != "custom") {
       vals <- itn_presets[[input$itn_preset]]
@@ -256,97 +218,71 @@ server <- function(input, output, session) {
     }
   })
   
-  # Update PfPR sliders when preset changes
-  observeEvent(input$pfpr_preset, {
-    if (input$pfpr_preset != "custom") {
-      vals <- pfpr_presets[[input$pfpr_preset]]
-      updateSliderInput(session, "pfpr_t1", value = vals[1])
-      updateSliderInput(session, "pfpr_t2", value = vals[2])
-    }
-  })
+  # Tier summary labels — Dominance ratio (high = Tier 1 for UC2)
+  output$abun_tier1_label <- renderText({ paste0("\u2265", input$abun_t1, "%") })
+  output$abun_tier2_label <- renderText({ paste0(input$abun_t2, "\u2013", input$abun_t1, "%") })
+  output$abun_tier3_label <- renderText({ paste0("<", input$abun_t2, "%") })
   
-  # Tier summary labels — dominance
-  output$dom_tier1_label <- renderText({ paste0("\u2265", input$dom_t1, "%") })
-  output$dom_tier2_label <- renderText({ paste0(input$dom_t2, "\u2013", input$dom_t1, "%") })
-  output$dom_tier3_label <- renderText({ paste0("<", input$dom_t2, "%") })
-  
-  # Tier summary labels — ITN
+  # Tier summary labels — ITN use
   output$itn_tier1_label <- renderText({ paste0("\u2265", input$itn_t1, "%") })
   output$itn_tier2_label <- renderText({ paste0(input$itn_t2, "\u2013", input$itn_t1, "%") })
   output$itn_tier3_label <- renderText({ paste0("<", input$itn_t2, "%") })
   
-  # Tier summary labels — PfPR
-  output$pfpr_tier1_label <- renderText({ paste0("\u2265", input$pfpr_t1, "%") })
-  output$pfpr_tier2_label <- renderText({ paste0(input$pfpr_t2, "\u2013", input$pfpr_t1, "%") })
-  output$pfpr_tier3_label <- renderText({ paste0("<", input$pfpr_t2, "%") })
-  
-  # Dominance denominator uses ALL 5 species (sp_path has stephensi) — critical for East Africa
-  dom_layers <- reactive({
+  # Lazy-load species raster for abundance scoring (UC2: pfpr_cap hard filter)
+  abun_layer <- reactive({
     sp        <- input$species
     base_p    <- rast(sp_path[[sp]])
-    base_p0   <- base_p; base_p0[is.na(base_p0)] <- 0
-    others    <- rast(lapply(setdiff(names(sp_path), sp), function(nm) {
-      r <- rast(sp_path[[nm]]); r[is.na(r)] <- 0; r
-    }))
-    dom       <- base_p0 / (base_p0 + app(others, sum) + 1e-9)
-    data_mask <- ifel(!is.na(PFPR_ALIGNED) & !is.na(ITN_ALIGNED) &
-                        !is.na(base_p) & base_p >= 0.10, 1, NA)
-    list(dom = dom, data_mask = data_mask)
+    data_mask <- ifel(!is.na(PFPR_ALIGNED) & PFPR_ALIGNED > 0 & PFPR_ALIGNED < pfpr_cap &
+                        !is.na(ITN_ALIGNED) &
+                        !is.na(base_p) & base_p > 0, 1, NA)
+    list(base_p = base_p, data_mask = data_mask)
   }) |> bindCache(input$species)
   
   tier_weighted <- reactive({
     sp <- input$species
     
-    # Use pre-computed raster if at defaults
-    if (input$dom_t1 == 50 & input$dom_t2 == 25 &
-        input$itn_t1 == 80 & input$itn_t2 == 60 &
-        input$pfpr_t1 == 40 & input$pfpr_t2 == 15 &
+    # Use pre-computed raster if at defaults (including dominance ratio)
+    if (input$itn_t1 == 30 & input$itn_t2 == 15 &
+        input$abun_t1 == 50 & input$abun_t2 == 25 &
         !is.null(DEFAULT_TIERS[[sp]])) {
       return(list(tier = DEFAULT_TIERS[[sp]]))
     }
     
-    dl <- dom_layers()
-    dm <- dl$dom; data_mask <- dl$data_mask
+    al <- abun_layer()
+    base_p <- al$base_p; data_mask <- al$data_mask
     
-    dom_t1  <- as.numeric(input$dom_t1) / 100
-    dom_t2  <- as.numeric(input$dom_t2) / 100
     itn_k1  <- input$itn_t1 / 100
     itn_k2  <- input$itn_t2 / 100
-    pfpr_k1 <- input$pfpr_t1 / 100
-    pfpr_k2 <- input$pfpr_t2 / 100
     
-    # T1: dom >= dom_t1 | T2: dom_t2 to dom_t1 | T3: < dom_t2
-    # Dynamic T2: if T1 drops to <= dom_t2 (0.40), shift T2 down to 0.25
-    dom_t2_eff <- if (dom_t1 <= dom_t2) 0.25 else dom_t2
+    ab_t1 <- input$abun_t1 / 100   # slider is %, dominance ratio is 0–1
+    ab_t2 <- input$abun_t2 / 100
     valid <- !is.na(data_mask)
-    dm_v    <- values(dm); valid_v <- values(data_mask)
-    tv_t    <- rep(NA_real_, length(dm_v))
-    tv_t[!is.na(valid_v) & !is.na(dm_v) & dm_v >= dom_t1] <- 1
-    tv_t[!is.na(valid_v) & !is.na(dm_v) & dm_v >= dom_t2_eff & dm_v < dom_t1] <- 2
-    tv_t[!is.na(valid_v) & !is.na(dm_v) & dm_v <  dom_t2_eff] <- 3
+    abun_v  <- values(base_p); valid_v <- values(data_mask)
+    tv_t    <- rep(NA_real_, length(abun_v))
+    # UC2: high dominance = Score 1 (species is the main biter — worth targeting for elimination)
+    tv_t[!is.na(valid_v) & !is.na(abun_v) & abun_v >= ab_t1] <- 1
+    tv_t[!is.na(valid_v) & !is.na(abun_v) & abun_v >= ab_t2 & abun_v < ab_t1] <- 2
+    tv_t[!is.na(valid_v) & !is.na(abun_v) & abun_v <  ab_t2] <- 3
     tv <- rast(TEMPLATE); values(tv) <- tv_t
     
     # T1: < itn_k1 | T2: itn_k1 to itn_k2 | T3: >= itn_k2
     ti <- rast(TEMPLATE); values(ti) <- NA
-    ti[!is.na(data_mask) & ITN_ALIGNED >= itn_k1] <- 1
-    ti[!is.na(data_mask) & ITN_ALIGNED >= itn_k2 & ITN_ALIGNED < itn_k1] <- 2
-    ti[!is.na(data_mask) & ITN_ALIGNED <  itn_k2] <- 3
+    
     
     # T1: < pfpr_k1 | T2: pfpr_k1 to pfpr_k2 | T3: >= pfpr_k2
-    tp <- rast(TEMPLATE); values(tp) <- NA
-    tp[!is.na(data_mask) & PFPR_ALIGNED >= pfpr_k1] <- 1
-    tp[!is.na(data_mask) & PFPR_ALIGNED >= pfpr_k2 & PFPR_ALIGNED < pfpr_k1] <- 2
-    tp[!is.na(data_mask) & PFPR_ALIGNED <  pfpr_k2] <- 3
+    # UC2: ITN use scored 1-3 (high = Score 1), abundance scored 1-3
+    # PfPR < 5% is a hard filter applied via data_mask
+    pfpr_ok <- PFPR_ALIGNED < pfpr_cap
+    ti[!is.na(data_mask) & pfpr_ok & ITN_ALIGNED >= itn_k1] <- 1
+    ti[!is.na(data_mask) & pfpr_ok & ITN_ALIGNED >= itn_k2 & ITN_ALIGNED < itn_k1] <- 2
+    ti[!is.na(data_mask) & pfpr_ok & ITN_ALIGNED <  itn_k2] <- 3
     
-    # Each criterion scores 1 (best) to 3 (worst)
-    # Total score range: 3 (all T1) to 9 (all T3)
-    # Score 3-4 → Tier 1 | Score 5-7 → Tier 2 | Score 8-9 → Tier 3
-    score <- tv + ti + tp   # sum of dominance + ITN + PfPR tier scores
+    score <- tv + ti  # abundance + ITN use: range 2-6
     
     out <- rast(TEMPLATE); values(out) <- NA
-    out[valid & score >= 3 & score <= 4] <- 1
-    out[valid & score >= 5 & score <= 7] <- 2
-    out[valid & score >= 8 & score <= 9] <- 3
+    out[valid & pfpr_ok & score <= 3] <- 1
+    out[valid & pfpr_ok & score >= 4 & score <= 5] <- 2
+    out[valid & pfpr_ok & score == 6] <- 3
     out <- mask(out, ADMIN0_A)
     score_m <- mask(score, ADMIN0_A)
     list(tier = out, score = score_m)
@@ -441,13 +377,20 @@ server <- function(input, output, session) {
       if (is.finite(a)) a else 0
     }
     
-    # km² formatted with % of species range in brackets
-    area_fmt <- function(m, sp_range_km2) {
+    # Species range in SSA — denominator varies by selected species
+    sp      <- input$species
+    base_p  <- rast(file.path(data_dir, paste0(sp, "_aligned.tif")))
+    sp_mask <- ifel(!is.na(base_p) & base_p > 0, 1, NA)
+    sp_mask <- mask(sp_mask, ADMIN0_A)
+    sp_range_ssa <- area_km2_raw(sp_mask)
+    
+    # km² formatted with % of species range in SSA in brackets
+    area_fmt <- function(m) {
       a <- area_km2_raw(m)
       s <- format(round(a), big.mark = ",")
-      if (is.finite(sp_range_km2) && sp_range_km2 > 0)
-        s <- paste0(s, " (", formatC(100 * a / sp_range_km2, format = "f", digits = 1),
-                    "% of species range)")
+      if (is.finite(sp_range_ssa) && sp_range_ssa > 0)
+        s <- paste0(s, " (", formatC(100 * a / sp_range_ssa, format = "f", digits = 1),
+                    "% of species range in SSA)")
       s
     }
     
@@ -462,13 +405,6 @@ server <- function(input, output, session) {
       paste0(n, " / ", n_afro, " (", round(100 * n / n_afro, 1), "%)")
     }
     
-    # Species range denominator: occurrence >= 10%, masked to SSA
-    sp       <- input$species
-    base_p   <- rast(file.path(data_dir, paste0(sp, "_aligned.tif")))
-    sp_mask  <- ifel(!is.na(base_p) & base_p >= 0.10, 1, NA)
-    sp_mask  <- mask(sp_mask, ADMIN0_A)
-    sp_range <- area_km2_raw(sp_mask)
-    
     m1   <- ifel(tr == 1, 1, NA)
     m12  <- ifel(tr <= 2 & !is.na(tr), 1, NA)
     m123 <- ifel(!is.na(tr), 1, NA)
@@ -478,85 +414,165 @@ server <- function(input, output, session) {
                        "Tier 1 + 2 (cumulative)",
                        "Tier 1 + 2 + 3 (cumulative)"),
       Countries    = c(cnt_fmt(m1), cnt_fmt(m12), cnt_fmt(m123)),
-      "Area (km²)" = c(area_fmt(m1, sp_range),
-                       area_fmt(m12, sp_range),
-                       area_fmt(m123, sp_range)),
+      "Area (km²)" = c(area_fmt(m1), area_fmt(m12), area_fmt(m123)),
       check.names = FALSE
     )
   })
   
   output$burden_table <- renderTable({
     res <- tier_weighted(); tr <- if (is.list(res)) res$tier else res
-    
-    # Valid burden mask: cells with both population and incidence
-    bur_valid <- mask(BURDEN_GLOBAL,
-                      ifel(!is.na(INC_ALIGNED) & !is.na(POP_ALIGNED) &
-                             POP_ALIGNED > 0 & INC_ALIGNED > 1e-12, 1, NA))
-    afro_bur  <- as.numeric(global(bur_valid, "sum", na.rm = TRUE)[1,1])
-    
-    # Valid population mask: cells with any population
-    pop_valid <- mask(POP_ALIGNED, ifel(!is.na(POP_ALIGNED) & POP_ALIGNED > 0, 1, NA))
-    afro_pop  <- as.numeric(global(pop_valid, "sum", na.rm = TRUE)[1,1])
-    
+    # UC2: report area (km²) as % of total elimination-eligible area (PfPR < 5%)
+    area_km2 <- function(m) {
+      v <- as.numeric(global(mask(CELL_AREA_KM2, m), "sum", na.rm = TRUE)[1,1])
+      if (!is.finite(v)) v <- 0
+      paste0(format(round(v), big.mark = ","),
+             " (", formatC(100 * v / ELIM_AREA, format = "f", digits = 1), "% elim. zone)")
+    }
     m1   <- ifel(tr == 1, 1, NA)
     m12  <- ifel(tr <= 2 & !is.na(tr), 1, NA)
     m123 <- ifel(!is.na(tr), 1, NA)
-    
-    pop_fmt <- function(m) {
-      v <- as.numeric(global(mask(pop_valid, m), "sum", na.rm = TRUE)[1,1])
-      if (!is.finite(v)) v <- 0
-      paste0(format(round(v / 1e6, 2), nsmall = 2), "M",
-             " (", formatC(100 * v / afro_pop, format = "f", digits = 1), "% SSA)")
-    }
-    bur_fmt <- function(m) {
-      v <- as.numeric(global(mask(bur_valid, m), "sum", na.rm = TRUE)[1,1])
-      if (!is.finite(v)) v <- 0
-      paste0(format(round(v / 1e6, 2), nsmall = 2), "M",
-             " (", formatC(100 * v / afro_bur, format = "f", digits = 1), "% SSA)")
-    }
-    
     data.frame(
-      Tier = c("Tier 1", "Tier 1 + 2 (cumulative)", "Tier 1 + 2 + 3 (cumulative)"),
-      `Population at risk` = c(pop_fmt(m1), pop_fmt(m12), pop_fmt(m123)),
-      `Annual cases (% of SSA)`  = c(bur_fmt(m1), bur_fmt(m12), bur_fmt(m123)),
+      Tier = c("Tier 1",
+               "Tier 1 + 2 (cumulative)",
+               "Tier 1 + 2 + 3 (cumulative)"),
+      `Area km² (% of elimination-eligible zone)` = c(area_km2(m1), area_km2(m12), area_km2(m123)),
       check.names = FALSE
     )
   })
   
-  # Sensitivity — compute on demand when tab is opened
+  # Bivariate sensitivity — a 5 x 5 grid of dominance and ITN use Score 1 thresholds centred on the
+  # current slider values (10-point steps). Works on eligible-cell vectors, so it is fast.
+  sens_biv_data <- reactive({
+    sp_names   <- c("arabiensis","coluzzii","gambiae")
+    sp_labels  <- c("An. arabiensis","An. coluzzii","An. gambiae s.s.")
+    gap_itn    <- (input$itn_t1  - input$itn_t2)  / 100   # Score 2 band width kept as set on the map
+    gap_dom    <- (input$abun_t1 - input$abun_t2) / 100
+    clip     <- function(x) sort(unique(pmin(pmax(x, 5), 100)))
+    dom_grid <- clip(input$abun_t1 + c(-2, -1, 0, 1, 2) * 10) / 100
+    itn_grid <- clip(input$itn_t1  + c(-2, -1, 0, 1, 2) * 10) / 100
+    
+    area_all <- values(CELL_AREA_KM2)[, 1]
+    ssa_ok   <- !is.na(values(mask(CELL_AREA_KM2, ADMIN0_A))[, 1])
+    itn_all  <- values(ITN_ALIGNED)[, 1]
+    
+    rows <- list()
+    withProgress(message = "Computing bivariate sensitivity...", value = 0, {
+      for (s in seq_along(sp_names)) {
+        base_sp  <- rast(file.path(data_dir, paste0(sp_names[s], "_aligned.tif")))
+        abun_all <- values(base_sp)[, 1]
+        valid    <- values(ifel(!is.na(PFPR_ALIGNED) & PFPR_ALIGNED > 0 & PFPR_ALIGNED < pfpr_cap &
+                                  !is.na(ITN_ALIGNED) & !is.na(base_sp) & base_sp > 0, 1, NA))[, 1]
+        idx <- which(!is.na(valid) & ssa_ok & !is.na(abun_all) & !is.na(itn_all))
+        ab  <- abun_all[idx]; it <- itn_all[idx]; ar <- area_all[idx]
+        
+        # ITN use score for each ITN use threshold (Score 2 boundary as in the single-parameter view)
+        isc <- lapply(itn_grid, function(ti) 1 + (it < ti) + (it < (ti - gap_itn)))
+        
+        for (td in dom_grid) {
+          dsc <- 1 + (ab < td) + (ab < (td - gap_dom))
+          for (j in seq_along(itn_grid)) {
+            rows[[length(rows) + 1]] <- data.frame(
+              species = sp_labels[s], dom = round(td * 100), itn = round(itn_grid[j] * 100),
+              area = sum(ar[(dsc + isc[[j]]) <= 3]))
+          }
+        }
+        setProgress(s / length(sp_names))
+      }
+    })
+    do.call(rbind, rows)
+  })
+  
+  output$sens_plot_ui <- renderUI({
+    if (identical(input$sens_param, "biv")) plotOutput("sens_biv_plot", height = 700)
+    else plotly::plotlyOutput("sens_plot", height = 600)
+  })
+  
+  output$sens_biv_plot <- renderPlot({
+    db  <- sens_biv_data()
+    b_d <- input$abun_t1; b_i <- input$itn_t1
+    db <- do.call(rbind, lapply(split(db, db$species), function(d) {
+      base <- d$area[d$dom == b_d & d$itn == b_i]
+      ok <- length(base) == 1 && is.finite(base) && base > 0
+      d$chg  <- if (ok) 100 * (d$area - base) / base else NA_real_
+      d$dchg <- if (ok) d$area - base else NA_real_
+      d
+    }))
+    db$species <- factor(db$species, levels = c("An. arabiensis", "An. coluzzii", "An. gambiae s.s."))
+    xl <- sort(unique(db$itn)); yl <- sort(unique(db$dom))
+    xlab <- ifelse(xl == b_i, paste0("\u2265 ", xl, "%\n(baseline)"), paste0("\u2265 ", xl, "%"))
+    ylab <- ifelse(yl == b_d, paste0("\u2265 ", yl, "%\n(baseline)"), paste0("\u2265 ", yl, "%"))
+    db$itn_f <- factor(db$itn, levels = xl)
+    db$dom_f <- factor(db$dom, levels = yl)
+    db$lab   <- ifelse(is.na(db$chg), "n/a", paste0(ifelse(db$chg > 0, "+", ""), round(db$chg, 1), "%"))
+    db$lab2  <- ifelse(is.na(db$dchg), "",
+                       paste0(ifelse(db$dchg > 0, "+", ""), format(round(db$dchg / 1e3), big.mark = ","), "k km\u00b2"))
+    # Full-range colour scale: signed-log transform so every value is shown (nothing capped)
+    # while small changes keep the same green-red look.
+    slog <- scales::trans_new("slog",
+                              transform = function(x) sign(x) * log10(1 + abs(x) / 10),
+                              inverse   = function(y) sign(y) * 10 * (10^abs(y) - 1))
+    lim  <- max(abs(db$chg), 10, na.rm = TRUE)
+    brk  <- c(-100, -50, 0, 100, 500, 1000, 2000, 4000)
+    brk  <- brk[abs(brk) <= lim]
+    dark <- !is.na(db$chg) & abs(slog$transform(db$chg)) > 0.6 * slog$transform(lim)
+    db$dark <- dark
+    base_rows <- db[db$dom == b_d & db$itn == b_i, ]
+    
+    ggplot(db, aes(itn_f, dom_f, fill = chg)) +
+      geom_tile(colour = "white", linewidth = 0.8) +
+      geom_text(aes(label = lab, colour = dark),
+                size = 3.2, fontface = "bold", vjust = -0.35, show.legend = FALSE) +
+      geom_text(aes(label = lab2, colour = dark),
+                size = 2.5, vjust = 1.35, show.legend = FALSE) +
+      scale_colour_manual(values = c("TRUE" = "white", "FALSE" = "grey15")) +
+      geom_tile(data = base_rows, aes(itn_f, dom_f), inherit.aes = FALSE,
+                fill = NA, colour = "black", linewidth = 1.6) +
+      facet_wrap(~ species, ncol = 2) +
+      scale_fill_gradient2(low = "#d7191c", mid = "#f7f7f7", high = "#1a9641", midpoint = 0,
+                           limits = c(-lim, lim), trans = slog, breaks = brk,
+                           labels = function(x) paste0(ifelse(x > 0, "+", ""), x, "%"),
+                           na.value = "grey85",
+                           name = "% change in\nTier 1 area",
+                           guide = guide_colourbar(barheight = grid::unit(9, "cm"),
+                                                   barwidth  = grid::unit(0.6, "cm"),
+                                                   ticks.colour = "grey30")) +
+      scale_x_discrete(labels = xlab) +
+      scale_y_discrete(labels = ylab) +
+      labs(x = "ITN use threshold", y = "Dominance threshold") +
+      theme_minimal(base_size = 12) +
+      theme(panel.grid      = element_blank(),
+            strip.text      = element_text(face = "italic"),
+            strip.background = element_rect(fill = "white", colour = "grey80"),
+            axis.text       = element_text(size = 9, colour = "grey30"),
+            legend.text     = element_text(size = 10),
+            legend.title    = element_text(size = 10))
+  })
+  
+  # Univariate sensitivity — ITN use or dominance ratio threshold
   sens_data <- reactive({
     param     <- input$sens_param
-    sp_names  <- c("arabiensis","coluzzii","moucheti","gambiae")
-    sp_labels <- c("An. arabiensis","An. coluzzii","An. moucheti","An. gambiae s.s.")
+    sp_names  <- c("arabiensis","coluzzii","gambiae")
+    sp_labels <- c("An. arabiensis","An. coluzzii","An. gambiae s.s.")
     
-    def_dom_t1  <- 0.50; def_dom_t2  <- 0.25
-    def_itn_t1  <- 0.80; def_itn_t2  <- 0.60  # UC2: high ITN = Score 1
-    def_pfpr_t1 <- 0.40; def_pfpr_t2 <- 0.15  # UC2: high PfPR = Score 1
-    pres_floor  <- 0.10
-    
-    thresholds <- switch(param,
-                         itn  = seq(0.50, 0.95, by = 0.05),
-                         dom  = seq(0.20, 0.80, by = 0.05),
-                         pfpr = seq(0.20, 0.70, by = 0.05)
+    def_itn_t1  <- 0.30; def_itn_t2  <- 0.15
+    thresholds  <- switch(param,
+                          itn  = seq(0.10, 0.90, by = 0.05),
+                          abun = seq(0.10, 0.90, by = 0.05)
     )
+    cell_area   <- CELL_AREA_KM2
     
-    # Burden valid mask
-    bur_mask  <- ifel(!is.na(INC_ALIGNED) & !is.na(POP_ALIGNED) &
-                        POP_ALIGNED > 0 & INC_ALIGNED > 1e-12, 1, NA)
-    bur_valid <- mask(BURDEN_GLOBAL, bur_mask)
-    
-    compute_t1_burden <- function(tv_v, ti_v, tp_v) {
-      sc     <- tv_v + ti_v + tp_v
+    area_t1_fn <- function(tv_v, ti_v) {
+      sc     <- tv_v + ti_v
       out    <- rep(NA_real_, length(sc))
-      out[!is.na(sc) & sc >= 3 & sc <= 4] <- 1
+      out[!is.na(sc) & sc <= 3] <- 1
       tier_r <- rast(TEMPLATE); values(tier_r) <- out
       tier_r <- mask(tier_r, ADMIN0_A)
-      m1     <- ifel(tier_r == 1, 1, NA)
-      as.numeric(global(mask(bur_valid, m1), "sum", na.rm = TRUE)[1,1])
+      tier_r[tier_r != 1] <- NA
+      a <- as.numeric(global(mask(cell_area, tier_r), "sum", na.rm = TRUE)[1,1])
+      if (!is.finite(a)) 0 else a
     }
     
-    itn_v  <- values(ITN_ALIGNED)
-    pfpr_v <- values(PFPR_ALIGNED)
+    itn_v <- values(ITN_ALIGNED)
     
     rows <- list()
     withProgress(message = "Computing sensitivity curves...", value = 0, {
@@ -565,46 +581,44 @@ server <- function(input, output, session) {
       for (s in seq_along(sp_names)) {
         sp      <- sp_names[s]
         base_sp <- rast(file.path(data_dir, paste0(sp, "_aligned.tif")))
-        base_p0 <- base_sp; base_p0[is.na(base_p0)] <- 0
-        dom_sp  <- rast(file.path(data_dir, paste0("dom_", sp, ".tif")))
-        # dom_sp already loaded above
-        dm_sp    <- values(dom_sp)
-        valid_sp <- values(ifel(!is.na(PFPR_ALIGNED) & !is.na(ITN_ALIGNED) &
-                                  !is.na(base_sp) & base_sp >= pres_floor, 1, NA))
+        abun_sp <- values(base_sp)
+        valid_sp <- values(ifel(!is.na(PFPR_ALIGNED) & PFPR_ALIGNED > 0 & PFPR_ALIGNED < pfpr_cap &
+                                  !is.na(ITN_ALIGNED) & !is.na(base_sp) &
+                                  base_sp > 0, 1, NA))
         
-        # UC2: high dominance = Score 1, high ITN = Score 1, high PfPR = Score 1
-        tv_def <- ifelse(!is.na(valid_sp) & !is.na(dm_sp) & dm_sp >= def_dom_t1, 1,
-                         ifelse(!is.na(valid_sp) & !is.na(dm_sp) & dm_sp >= def_dom_t2, 2,
-                                ifelse(!is.na(valid_sp) & !is.na(dm_sp), 3, NA)))
-        ti_def <- ifelse(!is.na(valid_sp) & !is.na(itn_v) & itn_v >= def_itn_t1, 1,
-                         ifelse(!is.na(valid_sp) & !is.na(itn_v) & itn_v >= def_itn_t2, 2,
-                                ifelse(!is.na(valid_sp) & !is.na(itn_v), 3, NA)))
-        tp_def <- ifelse(!is.na(valid_sp) & !is.na(pfpr_v) & pfpr_v >= def_pfpr_t1, 1,
-                         ifelse(!is.na(valid_sp) & !is.na(pfpr_v) & pfpr_v >= def_pfpr_t2, 2,
-                                ifelse(!is.na(valid_sp) & !is.na(pfpr_v), 3, NA)))
+        # For abun sweep, cap thresholds at species' actual max dominance ratio
+        sp_thresholds <- if (param == "abun") {
+          sp_max <- max(abun_sp, na.rm = TRUE)
+          thresholds[thresholds <= sp_max]
+        } else thresholds
         
-        for (th in thresholds) {
-          if (param == "itn") {
+        # Dominance ratio score uses current slider values
+        ab_t1_s <- input$abun_t1 / 100
+        ab_t2_s <- input$abun_t2 / 100
+        tv_def <- ifelse(!is.na(valid_sp) & !is.na(abun_sp) & abun_sp >= ab_t1_s, 1,
+                         ifelse(!is.na(valid_sp) & !is.na(abun_sp) & abun_sp >= ab_t2_s, 2,
+                                ifelse(!is.na(valid_sp) & !is.na(abun_sp), 3, NA)))
+        
+        for (th in sp_thresholds) {
+          if (param == "abun") {
+            t2_eff_a <- max(th - 0.10, 0.05)
+            tv_v2 <- ifelse(!is.na(valid_sp) & !is.na(abun_sp) & abun_sp >= th,       1,
+                            ifelse(!is.na(valid_sp) & !is.na(abun_sp) & abun_sp >= t2_eff_a, 2,
+                                   ifelse(!is.na(valid_sp) & !is.na(abun_sp), 3, NA)))
+            ti_def <- ifelse(!is.na(valid_sp) & !is.na(itn_v) & itn_v >= def_itn_t1, 1,
+                             ifelse(!is.na(valid_sp) & !is.na(itn_v) & itn_v >= def_itn_t2, 2,
+                                    ifelse(!is.na(valid_sp) & !is.na(itn_v), 3, NA)))
+            area <- area_t1_fn(tv_v2, ti_def)
+          } else {
             itn_t2_eff <- min(th - 0.10, def_itn_t2)
             ti_v2 <- ifelse(!is.na(valid_sp) & !is.na(itn_v) & itn_v >= th,          1,
                             ifelse(!is.na(valid_sp) & !is.na(itn_v) & itn_v >= itn_t2_eff,  2,
                                    ifelse(!is.na(valid_sp) & !is.na(itn_v), 3, NA)))
-            burden <- compute_t1_burden(tv_def, ti_v2, tp_def)
-          } else if (param == "dom") {
-            dom_t2_eff <- if (th <= def_dom_t2) 0.15 else def_dom_t2
-            tv_v2 <- ifelse(!is.na(valid_sp) & !is.na(dm_sp) & dm_sp >= th,         1,
-                            ifelse(!is.na(valid_sp) & !is.na(dm_sp) & dm_sp >= dom_t2_eff, 2,
-                                   ifelse(!is.na(valid_sp) & !is.na(dm_sp), 3, NA)))
-            burden <- compute_t1_burden(tv_v2, ti_def, tp_def)
-          } else {
-            pfpr_t2_eff <- min(th - 0.10, def_pfpr_t2)
-            tp_v2 <- ifelse(!is.na(valid_sp) & !is.na(pfpr_v) & pfpr_v >= th,           1,
-                            ifelse(!is.na(valid_sp) & !is.na(pfpr_v) & pfpr_v >= pfpr_t2_eff,  2,
-                                   ifelse(!is.na(valid_sp) & !is.na(pfpr_v), 3, NA)))
-            burden <- compute_t1_burden(tv_def, ti_def, tp_v2)
+            area <- area_t1_fn(tv_def, ti_v2)
           }
           rows[[length(rows)+1]] <- data.frame(
-            species = sp_labels[s], threshold = round(th * 100), burden = burden
+            species = sp_labels[s], threshold = round(th * 100),
+            area = area
           )
           done <- done + 1
           setProgress(done / total)
@@ -615,33 +629,32 @@ server <- function(input, output, session) {
   })
   
   output$sens_plot <- plotly::renderPlotly({
-    df    <- sens_data()
     param <- input$sens_param
     
-    baseline_th <- switch(param,
-                          itn  = input$itn_t1,
-                          dom  = input$dom_t1,
-                          pfpr = input$pfpr_t1
-    )
-    
-    x_label <- switch(param,
-                      itn  = "Minimum ITN use rate for Score 1 (%)",
-                      dom  = "Minimum dominance for Score 1 (%)",
-                      pfpr = "Minimum PfPR for Score 1 (%)"
-    )
-    
+    df    <- sens_data()
     sp_cols <- c(
       "An. arabiensis"   = "#e41a1c",
       "An. coluzzii"     = "#377eb8",
-      "An. moucheti"     = "#4daf4a",
       "An. gambiae s.s." = "#984ea3"
     )
+    baseline_th <- switch(param,
+                          itn  = input$itn_t1,
+                          abun = input$abun_t1
+    )
+    x_label <- switch(param,
+                      itn  = "Minimum ITN use for Score 1 (%)",
+                      abun = "Minimum dominance ratio for Score 1 (%)"
+    )
+    hover_label <- switch(param,
+                          itn  = "ITN use Score 1 threshold",
+                          abun = "Dominance Score 1 threshold"
+    )
     
-    # Compute absolute additional burden from baseline for each species
     df_plot <- do.call(rbind, lapply(unique(df$species), function(sp) {
       d        <- df[df$species == sp, ]
-      baseline <- d$burden[which.min(abs(d$threshold - baseline_th))]
-      d$additional <- round(d$burden - baseline)
+      baseline <- d$area[which.min(abs(d$threshold - baseline_th))]
+      if (!is.finite(baseline)) baseline <- 0  # guard for restricted-range species with no Tier 1
+      d$additional_km2 <- round(d$area - baseline)
       d
     }))
     
@@ -649,47 +662,44 @@ server <- function(input, output, session) {
     for (sp in unique(df_plot$species)) {
       d <- df_plot[df_plot$species == sp, ]
       fig <- plotly::add_trace(fig,
-                               data = d, x = ~threshold, y = ~additional,
+                               data = d, x = ~threshold, y = ~additional_km2,
                                type = "scatter", mode = "lines+markers",
                                name = sp,
                                line   = list(color = sp_cols[sp], width = 2),
                                marker = list(color = sp_cols[sp], size = 7),
-                               text   = ~paste0(ifelse(additional >= 0, "+", ""),
-                                                format(round(additional/1e6, 2), nsmall=2), "M cases/yr"),
+                               text   = ~paste0(ifelse(additional_km2 >= 0, "+", ""),
+                                                format(round(additional_km2/1e3), big.mark=","), "k km\u00b2"),
                                hovertemplate = paste0(
                                  "<b>", sp, "</b><br>",
-                                 x_label, ": %{x}%<br>",
-                                 "Additional burden: %{text}<extra></extra>"
+                                 hover_label, ": %{x}%<br>",
+                                 "Change vs baseline: %{text}<extra></extra>"
                                )
       )
     }
-    
     fig <- plotly::layout(fig,
-                          xaxis = list(title = x_label),
-                          yaxis = list(
-                            title = "Additional annual cases captured relative to baseline",
-                            tickformat = ".2s"
-                          ),
-                          shapes = list(
-                            list(type = "line", x0 = baseline_th, x1 = baseline_th,
-                                 y0 = 0, y1 = 1, yref = "paper",
-                                 line = list(color = "grey50", dash = "dash", width = 1.5)),
-                            list(type = "line", x0 = min(df$threshold), x1 = max(df$threshold),
-                                 y0 = 0, y1 = 0,
-                                 line = list(color = "black", width = 1.2))
-                          ),
-                          annotations = list(list(
-                            x = baseline_th, y = 1, yref = "paper",
-                            text = "current", showarrow = FALSE,
-                            font = list(color = "grey50", size = 11),
-                            xanchor = "left", yanchor = "bottom"
-                          )),
-                          legend        = list(orientation = "h", y = -0.2),
-                          hovermode     = "x unified",
-                          plot_bgcolor  = "white",
-                          paper_bgcolor = "white"
+                          xaxis = list(title = x_label, ticksuffix = "%"),
+                          yaxis = list(title = "Change in Tier 1 area vs baseline (km\u00b2)"),
+                          hovermode = "x unified",
+                          shapes = list(list(type="line", x0=baseline_th, x1=baseline_th,
+                                             y0=0, y1=1, yref="paper",
+                                             line=list(dash="dash", color="grey50", width=1)))
     )
     fig
+  })
+  
+  output$sens_note <- renderUI({
+    if (input$sens_param == "biv") {
+      div(style = "font-size:0.83em; color:#666; margin-top:6px;",
+          "\u2139 Each tile shows the % change in Tier 1 area when the dominance and ITN use Score 1 thresholds are set to ",
+          "that pair of values, relative to the current baseline (black box), with the change in km\u00b2 below. ",
+          "Green = more Tier 1 area, red = less. The colour scale spans the full range (log-type, so large gains do not wash out small changes)."
+      )
+    } else if (input$sens_param == "abun") {
+      div(style = "font-size:0.83em; color:#666; margin-top:6px;",
+          "ℹ Each species' curve is capped at its maximum observed dominance ratio — ",
+          "the x-axis range therefore differs by species."
+      )
+    }
   })
   
 }
