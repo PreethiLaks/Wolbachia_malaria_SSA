@@ -1,10 +1,11 @@
 name: Demo_trial
-title:
+title: Demo_trial
 username: preethilaks
 account: preethilaks
 server: shinyapps.io
 hostUrl: https://api.shinyapps.io/v1
-appId: 18652710
-bundleId: 12955786
+appId: 18653228
+appGuid:
+bundleId: 12956391
 url: https://preethilaks.shinyapps.io/Demo_trial/
 version: 1

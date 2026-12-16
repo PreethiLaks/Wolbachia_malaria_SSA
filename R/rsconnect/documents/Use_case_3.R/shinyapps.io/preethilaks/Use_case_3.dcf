@@ -4,7 +4,8 @@ username: preethilaks
 account: preethilaks
 server: shinyapps.io
 hostUrl: https://api.shinyapps.io/v1
-appId: 18652677
-bundleId: 12955762
+appId: 18653437
+appGuid:
+bundleId: 12956582
 url: https://preethilaks.shinyapps.io/Use_case_3/
 version: 1
