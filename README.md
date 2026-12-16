@@ -26,7 +26,7 @@ The /R/data folder contains all input raster files used in the analysis. See the
 | File | Source | Description |
 | --- | --- | --- |
 | multispecies_abundance.tif | [Vector Atlas](https://vectoratlas.icipe.org/map) | Modelled human landing rate for three native species (An. arabiensis, An. coluzzii and An. gambiae) |
-| An. stephensi.tif | [Sinka et al., and WHO threat map](https://www.pnas.org/doi/10.1073/pnas.2003976117) | _An. stephensi_  environmental suitability |
+| An. stephensi.tif | [Sinka et al.,](https://www.pnas.org/doi/10.1073/pnas.2003976117) and [WHO threat map](https://apps.who.int/malaria/maps/threats/) | _An. stephensi_  environmental suitability |
 | PfPR_mean_2024.tif | [Malaria Atlas Project](https://malariaatlas.org/) | _P. falciparum_ parasite rate in children aged 2 to 10 years (PfPR2-10), 5 km |
 | use_2025_mean.tif | [Tan et al.,](https://www.nature.com/articles/s41467-026-78456-2) | Proportion of the whole population sleeping under an ITN, 2025, 5 km |
 | Incidence_2025.tif | [Malaria Atlas Project](https://malariaatlas.org/) | _P. falciparum_ clinical incidence, 2025, 5 km |
