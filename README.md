@@ -4,7 +4,7 @@
 
 This repository contains all R code and input data for the spatial analysis described in the paper. 
 
-We develop a geospatial framework to map the eligibility of sub-Saharan African locations for _Wolbachia_-based malaria vector control across two demonstration trials and three programmatic use cases, covering five _Anopheles_ species.
+We develop a geospatial framework to map the eligibility of sub-Saharan African locations for _Wolbachia_-based malaria vector control across a demonstration trial and three programmatic use cases, covering five _Anopheles_ species.
 
 ## Repository contents
 
@@ -12,12 +12,10 @@ We develop a geospatial framework to map the eligibility of sub-Saharan African 
 
 The /R folder contains six Shiny applications. Each app includes a Map tab, an Impact and Coverage tab, and a Sensitivity tab allowing users to explore how results change under different threshold assumptions.
 
-* Demo_trial_1a.R - Demonstration trial 1a: entomological feasibility
-* Demo_trial_1b.R - Demonstration trial 1b: epidemiological evaluation
-* Use_case_2.R - Use case 2: routine implementation
-* Use_case_3.R - Use case 3: elimination support
-* Use_case_4.R - Use case 4: prevention of An. stephensi re-emergence
-* Overlay_map.R - Spatial overlap between Trial 1a and Trial 1b eligibility maps
+* Demo_trial.R - Demonstration trial 1a: entomological feasibility
+* Use_case_1.R - Use case 2: routine implementation
+* Use_case_2.R - Use case 3: elimination support
+* Use_case_3.R - Use case 4: prevention of An. stephensi re-emergence
 
 ### Data files
 
@@ -27,15 +25,12 @@ The /R/data folder contains all input raster files used in the analysis. See the
 
 | File | Source | Description |
 | --- | --- | --- |
-| An. arabiensis.tif | [Malaria Atlas Project](https://malariaatlas.org/) | _An. arabiensis_ occurrence probability (5km) |
-| An. coluzzii.tif | [Malaria Atlas Project](https://malariaatlas.org/) | _An. coluzzii_ occurrence probability (5km) |
-| An. moucheti.tif | [Malaria Atlas Project](https://malariaatlas.org/) | _An. moucheti_ occurrence probability (5km) |
-| An. gambiae.tif | [Malaria Atlas Project](https://malariaatlas.org/) | _An. gambiae s.s._ occurrence probability (5km) |
-| An. stephensi.tif | [Malaria Atlas Project](https://malariaatlas.org/) | _An. stephensi_ occurrence probability (5km) |
-| PfPR_mean.tif | [Malaria Atlas Project](https://malariaatlas.org/) | Mean PfPR 2000-2020 (5km) |
-| ITN_use_rate.tif | [Malaria Atlas Project](https://malariaatlas.org/) | ITN use rate (5km) |
-| Pf_incidence_mean_2000.tif | [Malaria Atlas Project](https://malariaatlas.org/) | Mean Pf incidence rate 2000 (5km) |
-| POP_MEAN_2000_2020_5km.tif | [World Pop](https://hub.worldpop.org/geodata/listing?id=64) | Mean population count 2000–2020 aggregated to 5km |
+| multispecies_abundance.tif | [Vector Atlas](https://vectoratlas.icipe.org/map) | Modelled human landing rate for three native species (An. arabiensis, An. coluzzii and An. gambiae) |
+| An. stephensi.tif | [Sinka et al., and WHO threat map](https://www.pnas.org/doi/10.1073/pnas.2003976117) | _An. stephensi_  environmental suitability |
+| PfPR_mean_2024.tif | [Malaria Atlas Project](https://malariaatlas.org/) | _P. falciparum_ parasite rate in children aged 2 to 10 years (PfPR2-10), 5 km |
+| use_2025_mean.tif | [Tan et al.,](https://www.nature.com/articles/s41467-026-78456-2) | Proportion of the whole population sleeping under an ITN, 2025, 5 km |
+| Incidence_2025.tif | [Malaria Atlas Project](https://malariaatlas.org/) | _P. falciparum_ clinical incidence, 2025, 5 km |
+| Pop_2025.tif | [World Pop](https://hub.worldpop.org/geodata/listing?id=64) | Population count, 2025, 5 km |
 | GHS_SMOD_2025.tif | [Global Human Settlement Layer](https://human-settlement.emergency.copernicus.eu/ghs_smod2023.php) | Urban/rural typology 2025 (1km) |
 | gadm_ssa.gpkg | [GADMv4.1](https://gadm.org/) | Administrative boundaries (ADM0 and ADM1) cropped to sub-Saharan Africa |
 
@@ -45,11 +40,10 @@ Each pixel across sub-Saharan Africa is assigned a priority tier based on an add
 
 | Use case | Parameter scored | Tier 1 creiteria |
 | --- | --- | --- |
-| Trial 1a | PfPR, ITN, Dominance | Low, Low, High |
-| Trial 1b | PfPR, ITN, Dominance | High, Low, High |
-| Use case 2 | PfPR, ITN, Dominance | High, High, Moderate |
-| Use case 3 | PfPR, ITN, Dominance | Very low, High, Moderate |
-| Use case 4 | PfPR, Stephensi occurence | Moderate, High |
+| Demo Trial 1 | PfPR, ITN, Dominance | Low, Low, High |
+| Use case 1 | PfPR, ITN, Dominance | High, High, Moderate |
+| Use case 2 | PfPR, ITN, Dominance | Very low, High, Moderate |
+| Use case 3 | PfPR, Stephensi occurence | Moderate, High |
 
 Default scoring thresholds are described in Table 2 of the paper. All thresholds are adjustable within the Shiny applications.
 
